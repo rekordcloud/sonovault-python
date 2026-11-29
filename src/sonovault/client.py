@@ -205,17 +205,31 @@ class _Tracks(_Namespace):
     def links(self, **ids: Union[str, int]) -> Dict[str, Any]:
         """Cross-platform IDs + deep links, from any platform ID or ISRC.
 
-        Keyword args: ``id``, ``isrc``, ``spotify_id``, ``beatport_id``,
-        ``discogs_id``, ``musicbrainz_id``, ``applemusic_id``, ``tidal_id``,
-        ``youtube_id``. ``discogs_id`` is a Discogs track key (release ID
-        plus track position, e.g. ``"2844-A"``); a bare release ID matches
-        nothing.
+        Keyword args (pass exactly one): ``id``, ``isrc``, ``spotify_id``,
+        ``beatport_id``, ``discogs_id``, ``musicbrainz_id``, ``applemusic_id``,
+        ``tidal_id``, ``youtube_id``, ``deezer_id``, ``soundcloud_id``.
+        ``discogs_id`` is a Discogs track key (release ID plus track position,
+        e.g. ``"2844-A"``); a bare release ID matches nothing. SoundCloud ids
+        are numeric strings.
+
+        Each entry in ``links`` has a ``source``: ``"spotify"``, ``"beatport"``,
+        ``"discogs"``, ``"musicbrainz"``, ``"applemusic"``, ``"tidal"``,
+        ``"youtube"``, ``"deezer"`` or ``"soundcloud"``. A ``"soundcloud"``
+        link's ``url`` is the soundcloud.com permalink, or SoundCloud's embed
+        player URL when no permalink is known.
         """
         return self._client._request("GET", "/v1/tracks/links", params=dict(ids))
 
     def resolve(self, *, input_type: str,
                 items: List[Union[str, Dict[str, str]]]) -> Dict[str, Any]:
         """Resolve up to 100 track names, ISRCs, or platform IDs in one request.
+
+        ``input_type`` is one of ``"track_name"`` (items are
+        ``{"artist", "title"}`` dicts), ``"isrc"``, ``"sonovault_id"``,
+        ``"spotify_id"``, ``"beatport_id"``, ``"discogs_id"``,
+        ``"musicbrainz_id"``, ``"applemusic_id"``, ``"tidal_id"``,
+        ``"deezer_id"`` or ``"soundcloud_id"``. Each result's ``links`` uses
+        the same sources as :meth:`links`.
 
         For ``input_type="discogs_id"`` each item is a Discogs track key
         (release ID plus track position, e.g. ``"2844-A"``), not a bare release ID.

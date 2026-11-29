@@ -89,6 +89,39 @@ def test_resolve_posts_json_body():
     }
 
 
+def test_links_by_deezer_and_soundcloud_id():
+    body = {
+        "track_id": 123,
+        "title": "One More Time",
+        "isrc": "GBDUW0000053",
+        "links": [
+            {"source": "deezer", "external_id": "3135556", "url": "https://www.deezer.com/track/3135556"},
+            {"source": "soundcloud", "external_id": "255227981",
+             "url": "https://soundcloud.com/daftpunk/one-more-time"},
+        ],
+    }
+    sv, session = make_client(make_response(body=body), make_response(body=body))
+
+    by_deezer = sv.tracks.links(deezer_id="3135556")
+    deezer_call = session.request.call_args
+    sv.tracks.links(soundcloud_id="255227981")
+    soundcloud_call = session.request.call_args
+
+    assert deezer_call[0] == ("GET", "https://api.sonovault.now/v1/tracks/links")
+    assert deezer_call[1]["params"] == {"deezer_id": "3135556"}
+    assert soundcloud_call[1]["params"] == {"soundcloud_id": "255227981"}
+    assert [link["source"] for link in by_deezer["links"]] == ["deezer", "soundcloud"]
+
+
+@pytest.mark.parametrize("input_type,item", [("deezer_id", "3135556"), ("soundcloud_id", "255227981")])
+def test_resolve_deezer_and_soundcloud_ids(input_type, item):
+    sv, session = make_client(make_response(body={"results": [], "partial": False}))
+
+    sv.tracks.resolve(input_type=input_type, items=[item])
+
+    assert session.request.call_args[1]["json"] == {"input_type": input_type, "items": [item]}
+
+
 def test_error_carries_status_and_message():
     sv, _ = make_client(make_response(status=403, body={"error": "Paid plan required"}))
 
