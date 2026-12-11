@@ -117,6 +117,26 @@ while True:
         break
 ```
 
+## Catalog changes (removals and merges)
+
+The Terms ask you to apply removal, merge and correction notices to any Sonovault data you cache or store within 7 days. `sv.changes.sync()` reads the change feed for you; run it on a schedule, at least daily. It is free: it never counts toward your monthly quota.
+
+```python
+def apply(changes, cursor):
+    for c in changes:  # c["entity_type"] says whether it is a track, release, artist or label
+        if c["kind"] == "removed":
+            db.delete_track(c["entity_id"])
+        elif c["kind"] == "merged":
+            db.replace_track_id(c["entity_id"], c["merged_into"])
+        elif c["kind"] == "corrected":
+            db.refresh_track(c["entity_id"])
+    db.save_cursor(cursor)  # only after the page is applied
+
+next_cursor = sv.changes.sync(saved_cursor, apply)
+```
+
+`sv.changes.list(cursor=...)` returns one page if you would rather walk it yourself. Its `next_cursor` is never `None` (an empty page hands back the cursor you sent), so do not use `paginate()` on it; loop while `has_more` is true. `sv.tracks.get()` reflects the same events: a removed track raises `SonoVaultError` with status 410, and a merged id returns the surviving track with `merged_into` set.
+
 ## Error handling
 
 Non-2xx responses raise `SonoVaultError`:
@@ -147,10 +167,11 @@ Runnable scripts live in [`examples/`](examples/): find an ISRC, resolve cross-p
 | `sv.releases` | `search`, `get`, `by_upc`, `latest` |
 | `sv.genres` | `list` |
 | `sv.suggestions` | `submit`, `list` |
+| `sv.changes` | `list`, `sync` |
 | `sv.streams` | `create`, `list`, `get`, `update`, `history`, `report`, `live`, `stop` |
+| `sv.webhooks` | `create`, `list`, `get`, `update`, `delete`, `test`, `deliveries` |
 
 If a station moves to a new stream URL, `sv.streams.update(stream_id, {"url": new_url})` repoints the stream in place, keeping its id and history.
-| `sv.webhooks` | `create`, `list`, `get`, `update`, `delete`, `test`, `deliveries` |
 
 Some endpoints (audio identify, browse, stream monitoring) need a paid tier. See [pricing](https://sonovault.now/pricing). Everything else works on the free tier.
 

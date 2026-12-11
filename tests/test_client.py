@@ -462,3 +462,66 @@ def test_release_tracklist_carries_bpm_and_key():
     assert release["tracks"][0]["bpm"] == 123
     assert release["tracks"][0]["keys"][0]["source"] == "openkeyscan"
     assert release["tracks"][1]["bpm"] is None
+
+
+REMOVED = {"seq": 41, "entity_type": "track", "entity_id": 48213377, "kind": "removed",
+           "merged_into": None, "reason": "takedown", "created_at": "2026-12-11T09:14:02.000Z"}
+MERGED = {"seq": 42, "entity_type": "track", "entity_id": 51007231, "kind": "merged",
+          "merged_into": 17725318, "reason": "duplicate", "created_at": "2026-12-11T09:20:45.000Z"}
+
+
+def test_changes_list_sends_cursor_and_limit():
+    sv, session = make_client(make_response(body={"changes": [REMOVED], "next_cursor": "41", "has_more": False}))
+
+    page = sv.changes.list(cursor="40", limit=10)
+
+    assert session.request.call_args[0][1].endswith("/v1/changes")
+    assert session.request.call_args[1]["params"] == {"cursor": "40", "limit": 10}
+    assert page["changes"][0]["kind"] == "removed"
+    assert page["next_cursor"] == "41"
+
+
+def test_changes_sync_applies_every_page_with_its_cursor():
+    sv, session = make_client(
+        make_response(body={"changes": [REMOVED], "next_cursor": "41", "has_more": True}),
+        make_response(body={"changes": [MERGED], "next_cursor": "42", "has_more": False}),
+    )
+    seen = []
+
+    nxt = sv.changes.sync("40", lambda changes, cursor: seen.append(([c["seq"] for c in changes], cursor)))
+
+    assert nxt == "42"
+    assert seen == [([41], "41"), ([42], "42")]
+    assert session.request.call_args_list[0][1]["params"]["cursor"] == "40"
+    assert session.request.call_args_list[1][1]["params"]["cursor"] == "41"
+
+
+def test_changes_sync_on_an_empty_feed_keeps_the_cursor():
+    sv, _ = make_client(make_response(body={"changes": [], "next_cursor": "40", "has_more": False}))
+    calls = []
+
+    assert sv.changes.sync("40", lambda changes, cursor: calls.append(cursor)) == "40"
+    assert calls == []
+
+
+def test_changes_sync_stops_when_apply_raises():
+    sv, session = make_client(make_response(body={"changes": [REMOVED], "next_cursor": "41", "has_more": True}))
+
+    def apply(changes, cursor):
+        raise RuntimeError("db down")
+
+    with pytest.raises(RuntimeError):
+        sv.changes.sync(None, apply)
+    assert session.request.call_count == 1
+
+
+def test_tracks_get_merged_and_removed():
+    sv, _ = make_client(
+        make_response(body={"id": 17725318, "title": "One More Time", "merged_into": 17725318}),
+        make_response(status=410, body={"error": "Track removed from the catalog"}),
+    )
+
+    assert sv.tracks.get(51007231)["merged_into"] == 17725318
+    with pytest.raises(SonoVaultError) as err:
+        sv.tracks.get(48213377)
+    assert err.value.status == 410

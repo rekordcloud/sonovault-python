@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 from urllib.parse import quote
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import requests
 
@@ -60,6 +60,7 @@ class SonoVault:
         self.labels = _Labels(self)
         self.releases = _Releases(self)
         self.genres = _Genres(self)
+        self.changes = _Changes(self)
         self.suggestions = _Suggestions(self)
         self.streams = _Streams(self)
         self.webhooks = _Webhooks(self)
@@ -186,7 +187,13 @@ class _Tracks(_Namespace):
         })
 
     def get(self, track_id: int) -> Dict[str, Any]:
-        """Fetch a track by its SonoVault ID."""
+        """Fetch a track by its SonoVault ID.
+
+        When the id was merged into another track, the response is the
+        surviving track with ``merged_into`` set to its id; replace the id you
+        stored with it. A removed track raises ``SonoVaultError`` with status
+        410. See ``changes`` for the feed of both.
+        """
         return self._client._request("GET", f"/v1/tracks/{track_id}")
 
     def by_isrc(self, isrc: str) -> Dict[str, Any]:
@@ -393,6 +400,58 @@ class _Genres(_Namespace):
     def list(self) -> Dict[str, Any]:
         """The canonical genre/subgenre hierarchy."""
         return self._client._request("GET", "/v1/genres")
+
+
+class _Changes(_Namespace):
+    """The catalog change feed (``GET /v1/changes``): records that were removed,
+    merged into another record, or corrected for legal reasons. The Terms
+    require you to apply these to Sonovault data you cache or store within 7
+    days. Free: never counts toward your monthly quota (the burst limit applies).
+    """
+
+    def list(self, *, cursor: Optional[str] = None,
+             limit: Optional[int] = None) -> Dict[str, Any]:
+        """One page of events after ``cursor`` (omit it to start at the beginning),
+        oldest first: ``{"changes": [...], "next_cursor": "...", "has_more": bool}``.
+
+        Each change has ``seq``, ``entity_type`` (track, release, artist,
+        label), ``entity_id``, ``kind`` (removed, merged, corrected),
+        ``merged_into`` (the replacing id for ``merged``, else ``None``),
+        ``reason`` and ``created_at``. ``next_cursor`` is never ``None``, so do
+        not use ``paginate()`` on this; loop while ``has_more`` is true.
+        """
+        return self._client._request("GET", "/v1/changes",
+                                     params={"cursor": cursor, "limit": limit})
+
+    def sync(self, cursor: Optional[str],
+             apply: Callable[[List[Dict[str, Any]], str], Any], *,
+             limit: Optional[int] = None) -> str:
+        """Read every event after ``cursor`` one page at a time and call
+        ``apply(changes, next_cursor)`` for each page that has events. Store the
+        cursor ``apply`` receives only after the page is applied, so a crash
+        never skips an event (applying an event twice is harmless). Returns the
+        cursor to start from next time. Run it on a schedule, at least daily::
+
+            def apply(changes, cursor):
+                for c in changes:
+                    if c["kind"] == "removed":
+                        db.delete_track(c["entity_id"])
+                    elif c["kind"] == "merged":
+                        db.replace_track_id(c["entity_id"], c["merged_into"])
+                    elif c["kind"] == "corrected":
+                        db.refresh_track(c["entity_id"])
+                db.save_cursor(cursor)
+
+            next_cursor = sv.changes.sync(saved_cursor, apply)
+        """
+        current = cursor
+        while True:
+            page = self.list(cursor=current, limit=limit)
+            if page["changes"]:
+                apply(page["changes"], page["next_cursor"])
+            current = page["next_cursor"]
+            if not page["has_more"]:
+                return current
 
 
 class _Suggestions(_Namespace):

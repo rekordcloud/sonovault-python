@@ -69,3 +69,11 @@ def test_bad_key_is_401():
     with pytest.raises(SonoVaultError) as exc:
         bad.genres.list()
     assert exc.value.status == 401
+
+
+def test_catalog_change_feed(sv):
+    page = sv.changes.list(limit=5)
+    assert isinstance(page["changes"], list)
+    assert isinstance(page["next_cursor"], str)
+    assert isinstance(page["has_more"], bool)
+    assert isinstance(sv.changes.sync(page["next_cursor"], lambda changes, cursor: None), str)
